@@ -1,0 +1,2143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Generador de Actas de Junta Directiva</title>
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 UMD -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <!-- Babel Standalone to transpile TSX in-browser -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- html2canvas & jsPDF for PDF export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    /* Fallback font for PDF area */
+    @media print {
+      @page { size: letter; margin: 0; }
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-gray-50">
+  <div id="root"></div>
+  <script type="text/babel" data-presets="typescript,react">
+const { useState } = React;
+
+function BoardMinutesGenerator() {
+  const [currentLanguage, setCurrentLanguage] = useState('es');
+  const [previewContent, setPreviewContent] = useState('');
+  const [showDocument, setShowDocument] = useState(false);
+
+  const [minutesData, setMinutesData] = useState<MinutesData>({
+    companyName: '',
+    location: '',
+    meetingDate: new Date().toISOString().split('T')[0],
+    fullAddress: '',
+    meetingTime: '10:00',
+    closingTime: '11:00',
+    meetingType: '',
+    directors: [
+      { id: '1', name: '', position: '', gender: 'male' }
+    ],
+    presidenteReunion: '',
+    secretarioReunion: '',
+    includeLogo: true,
+    logoFile: null,
+    logoUrl: '',
+    numAcciones: 0,
+    precioAccion: 0,
+    beneficiaries: [
+      { id: '1', name: '', shares: 0 }
+    ],
+    directorRemover: '',
+    cargoRemover: '',
+    nuevoDirector: '',
+    cargoNuevo: '',
+    fechaRenuncia: '',
+    otrasResoluciones: ''
+  });
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const url = event.target?.result as string;
+        setMinutesData({
+          ...minutesData,
+          logoFile: file,
+          logoUrl: url
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const downloadPDF = () => {
+  const previewContent = document.getElementById('previewContent');
+  if (!previewContent || !showDocument) {
+    alert('Primero debe generar el documento');
+    return;
+  }
+
+  // Crear elemento temporal para PDF con formato exacto
+  const pdfElement = document.createElement('div');
+  pdfElement.style.cssText = `
+    font-family: 'Times New Roman', Times, serif;
+    font-size: 12pt;
+    line-height: 1.5;
+    text-align: justify;
+    padding: 2.54cm;
+    background-color: white;
+    width: 8.5in;
+    min-height: 11in;
+    box-sizing: border-box;
+  `;
+
+  // Encabezado y logo si aplica
+  const headerDiv = document.createElement('div');
+  headerDiv.style.cssText = 'text-align: right; margin-bottom: 10px;';
+  headerDiv.innerHTML = `
+    <p style="font-size: 10pt; margin: 0;">
+      ${minutesData.customLetterheadText?.trim() || minutesData.fullAddress || ''}
+    </p>
+  `;
+  pdfElement.appendChild(headerDiv);
+
+  if (minutesData.includeLogo && minutesData.logoUrl) {
+    const logoDiv = document.createElement('div');
+    logoDiv.style.cssText = 'margin-bottom: 30px; text-align: left;';
+    const logoImg = document.createElement('img');
+    logoImg.src = minutesData.logoUrl;
+    logoImg.style.cssText = 'max-width: 150px; max-height: 80px; display: block;';
+    logoDiv.appendChild(logoImg);
+    pdfElement.appendChild(logoDiv);
+  }
+
+  // Contenido
+  const contentDiv = document.createElement('div');
+  contentDiv.innerHTML = previewContent.innerHTML;
+  contentDiv.style.cssText = 'clear: both;';
+  pdfElement.appendChild(contentDiv);
+
+  document.body.appendChild(pdfElement);
+
+  try {
+    const html2canvas = window.html2canvas;
+    if (!html2canvas) throw new Error('html2canvas no cargado');
+    html2canvas(pdfElement, {
+      scale: 2,
+      useCORS: true,
+      logging: false,
+      backgroundColor: 'white',
+      windowWidth: pdfElement.scrollWidth,
+      windowHeight: pdfElement.scrollHeight,
+    }).then(canvas => {
+      const imgData = canvas.toDataURL('image/png');
+      const pageWidth = 612;   // 8.5in * 72
+      const pageHeight = 792;  // 11in * 72
+      const imgWidth = pageWidth;
+      const imgHeight = canvas.height * imgWidth / canvas.width;
+      const totalPages = Math.ceil(imgHeight / pageHeight);
+
+      const jspdf = window.jspdf;
+      if (!jspdf || !jspdf.jsPDF) throw new Error('jsPDF no cargado');
+      const pdf = new jspdf.jsPDF('p', 'pt', 'letter');
+
+      if (totalPages <= 1) {
+        pdf.addImage(imgData, 'PNG', 0, 0, pageWidth, Math.min(imgHeight, pageHeight));
+      } else {
+        for (let page = 0; page < totalPages; page++) {
+          if (page > 0) pdf.addPage('letter', 'p');
+          const sY = page * pageHeight * canvas.width / pageWidth;
+          const sH = (pageHeight * canvas.width) / pageWidth;
+          const pageCanvas = document.createElement('canvas');
+          pageCanvas.width = canvas.width;
+          pageCanvas.height = Math.min(sH, canvas.height - sY);
+          const ctx = pageCanvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(canvas, 0, sY, canvas.width, pageCanvas.height, 0, 0, canvas.width, pageCanvas.height);
+            const pageImg = pageCanvas.toDataURL('image/png');
+            pdf.addImage(pageImg, 'PNG', 0, 0, pageWidth, pageHeight);
+          }
+        }
+      }
+
+      pdf.save('acta_junta_directiva.pdf');
+
+      const notification = document.createElement('div');
+      notification.textContent = 'PDF descargado exitosamente';
+      notification.style.cssText = `
+        position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+        background: #0050A0; color: white; padding: 10px 20px;
+        border-radius: 4px; z-index: 1000;
+      `;
+      document.body.appendChild(notification);
+      setTimeout(() => {
+        if (document.body.contains(notification)) {
+          document.body.removeChild(notification);
+        }
+      }, 2500);
+    }).catch(err => {
+      console.error(err);
+      alert('Error al capturar la imagen del documento');
+    }).finally(() => {
+      if (document.body.contains(pdfElement)) document.body.removeChild(pdfElement);
+    });
+  } catch (error) {
+    console.error(error);
+    alert('No se pudieron cargar las bibliotecas para generar el PDF');
+    if (document.body.contains(pdfElement)) document.body.removeChild(pdfElement);
+  }
+};
+
+  const downloadWord = () => {
+    const previewContent = document.getElementById('previewContent');
+    if (!previewContent) return;
+
+    const header = `<!DOCTYPE html>
+      <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'>
+      <head><meta charset='utf-8'><title>Acta de Junta Directiva</title></head><body>`;
+    const footer = `</body></html>`;
+    
+    let documentContent = '';
+    
+    const logo = document.getElementById('previewLogo') as HTMLImageElement;
+    if (logo && !logo.classList.contains('hidden') && logo.src) {
+      documentContent += `<div style="margin-bottom: 30px;"><img src="${logo.src}" style="max-width: 150px; max-height: 80px;"></div>`;
+    }
+    
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = previewContent.innerHTML;
+    documentContent += tempDiv.innerHTML;
+    
+    const sourceHTML = header + documentContent + footer;
+    const source = 'data:application/vnd.ms-word;charset=utf-8,' + encodeURIComponent(sourceHTML);
+    const fileDownload = document.createElement("a");
+    document.body.appendChild(fileDownload);
+    fileDownload.href = source;
+    fileDownload.download = 'acta_junta_directiva.doc';
+    fileDownload.click();
+    document.body.removeChild(fileDownload);
+  };
+
+  const openGoogleDocs = () => {
+    const previewContent = document.getElementById('previewContent');
+    if (!previewContent) return;
+
+    let documentContent = '';
+    
+    const logo = document.getElementById('previewLogo') as HTMLImageElement;
+    if (logo && !logo.classList.contains('hidden') && logo.src) {
+      documentContent += `<div style="margin-bottom: 30px;"><img src="${logo.src}" style="max-width: 150px; max-height: 80px;"></div>`;
+    }
+    
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = previewContent.innerHTML;
+    documentContent += tempDiv.innerHTML;
+    
+    const docContent = `<!DOCTYPE html>
+        <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>Acta de Junta Directiva</title>
+                <style>
+                    body { font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.5; margin: 2.54cm; }
+                    .center { text-align: center; }
+                    .bold { font-weight: bold; }
+                    .justify { text-align: justify; }
+                    h1, h2, h3 { text-align: center; margin-bottom: 15px; }
+                </style>
+            </head>
+            <body>
+                ${documentContent}
+            </body>
+        </html>`;
+    
+    const blob = new Blob([docContent], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'acta_junta_directiva.html';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const printDocument = () => {
+    const previewContent = document.getElementById('previewContent');
+    if (!previewContent) return;
+
+    let printContent = '';
+    
+    const logo = document.getElementById('previewLogo') as HTMLImageElement;
+    if (logo && !logo.classList.contains('hidden') && logo.src) {
+      printContent += `<div style="margin-bottom: 30px; text-align: left;"><img src="${logo.src}" style="max-width: 150px; max-height: 80px; display: block;"></div>`;
+    }
+    
+    printContent += previewContent.innerHTML;
+    
+    const printWindow = window.open('', '_blank');
+    
+    if (printWindow) {
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="UTF-8">
+            <title>Acta de Junta Directiva</title>
+            <style>
+              @page { 
+                size: A4; 
+                margin: 2.54cm; 
+              }
+              body { 
+                font-family: 'Times New Roman', Times, serif; 
+                font-size: 12pt; 
+                line-height: 1.5; 
+                margin: 0; 
+                color: black; 
+              }
+              .center { text-align: center; }
+              .bold { font-weight: bold; }
+              .justify { text-align: justify; }
+              h1, h2, h3 { text-align: center; margin-bottom: 15px; }
+              .no-print { display: none !important; }
+            </style>
+          </head>
+          <body>
+            ${printContent}
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+      printWindow.focus();
+      
+      setTimeout(() => {
+        printWindow.print();
+        printWindow.close();
+      }, 250);
+    }
+  };
+
+  const copyContent = () => {
+    const previewContent = document.getElementById('previewContent');
+    if (!previewContent) return;
+
+    const textContent = previewContent.innerText || previewContent.textContent || '';
+    
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(textContent).then(() => {
+        alert(currentLanguage === 'es' ? 'Contenido copiado al portapapeles' : 'Content copied to clipboard');
+      }).catch(() => {
+        fallbackCopyTextToClipboard(textContent);
+      });
+    } else {
+      fallbackCopyTextToClipboard(textContent);
+    }
+  };
+
+  const fallbackCopyTextToClipboard = (text: string) => {
+    const textArea = document.createElement("textarea");
+    textArea.value = text;
+    textArea.style.top = "0";
+    textArea.style.left = "0";
+    textArea.style.position = "fixed";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    
+    try {
+      document.execCommand('copy');
+      alert(currentLanguage === 'es' ? 'Contenido copiado al portapapeles' : 'Content copied to clipboard');
+    } catch (err) {
+      alert(currentLanguage === 'es' ? 'Error al copiar contenido' : 'Failed to copy content');
+    }
+    
+    document.body.removeChild(textArea);
+  };
+
+  const generateDocument = () => {
+    // Permitir generar documento sin validaciones obligatorias
+
+    // Seleccionar la plantilla correcta según el tipo de acta
+    let content = '';
+    
+    switch (minutesData.meetingType) {
+      case 'emision-acciones':
+        content = generateEmisionAccionesTemplate(minutesData);
+        break;
+      case 'cambio-junta':
+      case 'remocion-directores':
+      case 'nombramiento-directores':
+        content = generateCambioJuntaTemplate(minutesData);
+        break;
+      case 'compra-venta-acciones':
+        content = generateCompraVentaAccionesTemplate(minutesData);
+        break;
+      case 'modificacion-pacto':
+        content = generateModificacionPactoTemplate(minutesData);
+        break;
+      case 'distribucion-dividendos':
+        content = generateDistribucionDividendosTemplate(minutesData);
+        break;
+      case 'aumento-capital':
+        content = generateAumentoCapitalTemplate(minutesData);
+        break;
+      case 'reduccion-capital':
+        content = generateReduccionCapitalTemplate(minutesData);
+        break;
+      case 'fusion-sociedades':
+        content = generateFusionSociedadesTemplate(minutesData);
+        break;
+      case 'disolucion-liquidacion':
+        content = generateDisolucionLiquidacionTemplate(minutesData);
+        break;
+      case 'cambio-domicilio':
+        content = generateCambioDomicilioTemplate(minutesData);
+        break;
+      case 'reforma-estatutos':
+        content = generateReformaEstatutosTemplate(minutesData);
+        break;
+      case 'aprobacion-estados-financieros':
+        content = generateAprobacionEstadosTemplate(minutesData);
+        break;
+      case 'autorizacion-creditos':
+        content = generateAutorizacionCreditosTemplate(minutesData);
+        break;
+      default:
+        content = generateGeneralTemplate(minutesData);
+        break;
+    }
+    
+    setPreviewContent(content);
+    setShowDocument(true);
+    
+    // Update the preview content directly
+    setTimeout(() => {
+      const previewElement = document.getElementById('previewContent');
+      if (previewElement) {
+        previewElement.innerHTML = content;
+      }
+    }, 100);
+  };
+
+  // Helper function for date formatting
+  const formatDateField = (dateString: string, field: 'day' | 'month' | 'year') => {
+    if (!dateString) {
+      switch (field) {
+        case 'day': return '<strong>[DÍA]</strong>';
+        case 'month': return '<strong>[MES]</strong>';
+        case 'year': return '<strong>[AÑO]</strong>';
+      }
+    }
+    // Parse date correctly without timezone issues
+    const [year, month, day] = dateString.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    switch (field) {
+      case 'day': return date.getDate().toString();
+      case 'month': return date.toLocaleDateString('es-ES', { month: 'long' });
+      case 'year': return date.getFullYear().toString();
+    }
+  };
+
+  const generateEmisionAccionesTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '<strong>[NOMBRE DE LA SOCIEDAD]</strong>';
+    const presidente = data.presidenteReunion || '<strong>[NOMBRE DEL PRESIDENTE]</strong>';
+    const secretario = data.secretarioReunion || '<strong>[NOMBRE DEL SECRETARIO]</strong>';
+    const numAcciones = data.numAcciones || '<strong>[NÚMERO DE ACCIONES]</strong>';
+    const precioAccion = data.precioAccion || '<strong>[PRECIO POR ACCIÓN]</strong>';
+
+    return `
+      ${data.includeLogo && data.logoUrl ? `
+      <div style="margin-bottom: 30px; text-align: left;">
+        <img src="${data.logoUrl}" style="max-width: 150px; max-height: 80px; display: block;" alt="Logo de la empresa" />
+      </div>
+      ` : ''}
+      
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          Acta de la Sesión de la Junta Directiva de<br>
+          ${companyName.toUpperCase()}
+        </h2>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          El día ${formatDateField(data.meetingDate, 'day')} de ${formatDateField(data.meetingDate, 'month')} de ${formatDateField(data.meetingDate, 'year')} se celebró una sesión de la Junta Directiva de ${companyName} (la "Sociedad"), en ${data.location || '<strong>[LUGAR]</strong>'}.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>Presentes:</strong><br>
+          ${data.directors.map(director => 
+            `${director.gender === 'female' ? 'Señora' : 'Señor'} ${director.name || '<strong>[NOMBRE DEL DIRECTOR]</strong>'}`
+          ).join('<br>')}
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          quienes constituyen la totalidad de los miembros de la Junta Directiva por lo cual se obtuvo quórum y se renunció a la convocatoria.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          ${presidente}, Presidente de la Sociedad, actuó como Presidente de la sesión y ${secretario}, Secretario de la Sociedad, actuó como Secretario de la reunión.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          El Presidente manifestó que la Sociedad había recibido traspasos de suscripción de acciones firmados por ${data.beneficiaries.map(b => b.name || '<strong>[NOMBRE DEL SUSCRIPTOR]</strong>').join(' y ')}, quienes son las personas que suscribieron el pacto social de la Sociedad, mediante los cuales traspasaron sus derechos de suscribir una acción cada uno, así como una solicitud para la suscripción de acciones, y que por lo tanto era necesario considerar la emisión de acciones. Adicionalmente, el Presidente manifestó que era necesario documentar el lugar donde se mantendrán los registros contables y documentación de respaldo de la Sociedad.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          A moción presentada y secundada, se resolvió lo siguiente:
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          "RESUÉLVASE; aceptar los traspasos de suscripción de acciones recibidos por la Sociedad mediante los cuales ${data.beneficiaries.map(b => b.name || '<strong>[NOMBRE DEL SUSCRIPTOR]</strong>').join(' y ')} traspasaron sus derechos de suscribir una acción cada uno."
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          "RESUÉLVASE ADEMÁS; autorizar la emisión de ${numAcciones} acciones del capital autorizado de la Sociedad por un precio de ${precioAccion} por acción de la siguiente manera:
+        </p>
+        
+        <table style="margin: 20px 0; border-collapse: collapse; width: 100%; max-width: 100%;">
+          <tr style="border-bottom: 1px solid black;">
+            <td style="padding: 5px; font-weight: bold; word-wrap: break-word;">No. de Certificado</td>
+            <td style="padding: 5px; font-weight: bold; word-wrap: break-word;">A nombre de</td>
+            <td style="padding: 5px; font-weight: bold; word-wrap: break-word;">No. de Acciones</td>
+          </tr>
+          ${data.beneficiaries.map((beneficiary, index) => `
+          <tr>
+            <td style="padding: 5px; word-wrap: break-word;">${index + 1}</td>
+            <td style="padding: 5px; word-wrap: break-word;">${beneficiary.name || '<strong>[NOMBRE]</strong>'}</td>
+            <td style="padding: 5px; word-wrap: break-word;">${beneficiary.shares || '<strong>[NÚMERO]</strong>'}</td>
+          </tr>
+          `).join('')}
+        </table>
+        
+        <p style="margin-bottom: 15px;">
+          "RESUÉLVASE ADEMÁS; autorizar a el Presidente, Secretario y Tesorera para expedir el/los certificado(s) de acción(es) arriba mencionado(s)."
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          "RESUÉLVASE ADEMÁS; Que todos los registros contables y documentación de respaldo de la Sociedad se mantendrán en la siguiente dirección: ${data.fullAddress || '<strong>[DIRECCIÓN COMPLETA]</strong>'}, y que la persona que tendrá custodia de los registros contables es ${presidente}, teléfono: <strong>[NÚMERO]</strong>, correo: <strong>[CORREO ELECTRÓNICO]</strong>, hasta que la Junta Directiva determine lo contrario.
+        </p>
+        
+        ${data.otrasResoluciones ? `
+        <p style="margin-bottom: 15px;">
+          <strong>"RESUÉLVASE ADEMÁS;</strong> ${data.otrasResoluciones}"
+        </p>
+        ` : ''}
+        
+        <p style="margin-bottom: 30px;">
+          No habiendo más que discutir se clausuró la sesión.
+        </p>
+        
+        <div style="margin-top: 80px;">
+          <p style="margin-bottom: 15px;">
+            <strong>FIRMAS:</strong>
+          </p>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-8 mt-12">
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${presidente}</strong><br>
+              Presidente de la reunión
+            </div>
+          </div>
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${secretario}</strong><br>
+              Secretario de la reunión
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateCambioJuntaTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '<strong>[NOMBRE DE LA SOCIEDAD]</strong>';
+    const location = data.location || '<strong>[CIUDAD]</strong>';
+    const fullAddress = data.fullAddress || '<strong>[DIRECCIÓN COMPLETA]</strong>';
+    const presidente = data.presidenteReunion || '<strong>[NOMBRE DEL PRESIDENTE]</strong>';
+    const secretario = data.secretarioReunion || '<strong>[NOMBRE DEL SECRETARIO]</strong>';
+    const directorRemover = data.directorRemover || '<strong>[NOMBRE DEL DIRECTOR A REMOVER]</strong>';
+    const cargoRemover = data.cargoRemover || '<strong>[CARGO DEL DIRECTOR A REMOVER]</strong>';
+    const nuevoDirector = data.nuevoDirector || '<strong>[NOMBRE DEL NUEVO DIRECTOR]</strong>';
+    const cargoNuevo = data.cargoNuevo || '<strong>[CARGO DEL NUEVO DIRECTOR]</strong>';
+    const fechaRenuncia = data.fechaRenuncia || '<strong>[FECHA DE RENUNCIA]</strong>';
+
+    return `
+      ${data.includeLogo && data.logoUrl ? `
+      <div style="margin-bottom: 30px; text-align: left;">
+        <img src="${data.logoUrl}" style="max-width: 150px; max-height: 80px; display: block;" alt="Logo de la empresa" />
+      </div>
+      ` : ''}
+      
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${formatDateField(data.meetingDate, 'day')} días del mes de ${formatDateField(data.meetingDate, 'month')} del año ${formatDateField(data.meetingDate, 'year')}, siendo las ${data.meetingTime || '<strong>[HORA]</strong>'}, se celebró una reunión de la Junta Directiva de la sociedad ${companyName.toUpperCase()} en ${fullAddress}, habiéndose cumplido con los requisitos de convocatoria dispuestos en la ley.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong><br>
+          Se contó con la presencia de la mayoría de los miembros de la Junta Directiva, asegurando el quórum requerido:
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || '[CARGO]'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESIDENTE DE LA REUNIÓN:</strong><br>
+          Presidió la reunión el señor <strong>${presidente.toUpperCase()}</strong>, en su calidad de Presidente de LA SOCIEDAD.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SECRETARIO DE LA REUNIÓN:</strong><br>
+          Actuó como secretario <strong>${secretario.toUpperCase()}</strong>, en reemplazo temporal del secretario, en su ausencia.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Remover, como en efecto se remueve a <strong>${directorRemover.toUpperCase()}</strong> de su cargo de ${cargoRemover}, en atención a su renuncia presentada el día ${data.fechaRenuncia ? formatDateField(data.fechaRenuncia, 'day') : '<strong>[DÍA]</strong>'} de ${data.fechaRenuncia ? formatDateField(data.fechaRenuncia, 'month') : '<strong>[MES]</strong>'} de ${data.fechaRenuncia ? formatDateField(data.fechaRenuncia, 'year') : '<strong>[AÑO]</strong>'} ante la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Nombrar, como en efecto se nombra al señor <strong>${nuevoDirector.toUpperCase()}</strong> como nuevo ${cargoNuevo} de LA SOCIEDAD, quien acepta el cargo y se compromete a desempeñarlo conforme al Pacto Social.
+        </p>
+        
+        ${data.otrasResoluciones ? `
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> ${data.otrasResoluciones}
+        </p>
+        ` : ''}
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE</strong><br>
+          No habiendo más asuntos que tratar, la reunión fue clausurada a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 80px;">
+          <p style="margin-bottom: 15px;">
+            <strong>FIRMAS:</strong>
+          </p>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-8 mt-12">
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${presidente.toUpperCase()}</strong><br>
+              Presidente de la reunión
+            </div>
+          </div>
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${secretario.toUpperCase()}</strong><br>
+              Secretario de la reunión
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateCompraVentaAccionesTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión de la Junta Directiva de la sociedad ${companyName.toUpperCase()}, habiéndose cumplido con los requisitos de convocatoria dispuestos en la ley.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong><br>
+          Se contó con la presencia de la mayoría de los miembros de la Junta Directiva:
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Autorizar la compra-venta de acciones de la Sociedad, estableciendo los términos y condiciones para las transacciones de acciones entre accionistas y terceros.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Designar al Presidente y Secretario para que ejecuten todos los documentos necesarios para formalizar las operaciones de compra-venta de acciones.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, la reunión fue clausurada a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateModificacionPactoTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>MODIFICACIÓN DEL PACTO SOCIAL</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva de la sociedad ${companyName.toUpperCase()}.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar la modificación del Pacto Social de la Sociedad en los términos que se detallan en el documento anexo, el cual forma parte integral de la presente acta.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Autorizar al Presidente y Secretario para que procedan con los trámites necesarios ante el Registro Público para la inscripción de las modificaciones aprobadas.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateDistribucionDividendosTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          Acta de la Sesión de la Junta Directiva de<br>
+          ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>DISTRIBUCIÓN DE DIVIDENDOS</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          El día ${new Date(data.meetingDate).getDate()} de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} de ${new Date(data.meetingDate).getFullYear()} se celebró una sesión de la Junta Directiva de ${companyName} (la "Sociedad"), en ${data.location || '[lugar]'}.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>Presentes:</strong><br>
+          ${data.directors.map(director => 
+            (director.name || '[NOMBRE DEL DIRECTOR]')
+          ).join('<br>')}
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          ${presidente}, Presidente de la Sociedad, actuó como Presidente de la sesión y ${secretario}, Secretario de la Sociedad, actuó como Secretario de la reunión.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          El Presidente informó sobre los resultados financieros de la Sociedad y propuso la distribución de dividendos a los accionistas.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          A moción presentada y secundada, se resolvió lo siguiente:
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>"RESUÉLVASE;</strong> aprobar la distribución de dividendos a los accionistas de la Sociedad, basada en los estados financieros auditados correspondientes al período fiscal terminado."
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>"RESUÉLVASE ADEMÁS;</strong> autorizar al Presidente y Tesorero para que procedan con el pago de los dividendos aprobados en los términos y fechas que determinen convenientes."
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          No habiendo más que discutir se clausuró la sesión.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateAumentoCapitalTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN <strong>EXTRAORDINARIA</strong> DE JUNTA DIRECTIVA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>AUMENTO DE CAPITAL SOCIAL</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar el aumento del capital social de la Sociedad, incrementando el capital autorizado conforme a las necesidades de crecimiento y expansión de las operaciones.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Autorizar la emisión de nuevas acciones correspondientes al aumento de capital aprobado, en los términos que determine la administración.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Facultar al Presidente y Secretario para realizar todos los trámites necesarios ante las autoridades competentes para formalizar el aumento de capital.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateReduccionCapitalTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN <strong>EXTRAORDINARIA</strong> DE JUNTA DIRECTIVA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>REDUCCIÓN DE CAPITAL SOCIAL</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar la reducción del capital social de la Sociedad, conforme a la reestructuración financiera propuesta por la administración.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Cumplir con todos los requisitos legales establecidos para la reducción de capital, incluyendo la publicación de avisos y el período de oposición de acreedores.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Autorizar al Presidente y Secretario para ejecutar todos los documentos necesarios para formalizar la reducción de capital ante las autoridades competentes.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateFusionSociedadesTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN <strong>EXTRAORDINARIA</strong> DE JUNTA DIRECTIVA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>FUSIÓN DE SOCIEDADES</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva para tratar la fusión de sociedades.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar el proyecto de fusión presentado por la administración, mediante el cual la Sociedad se fusiona con <strong>[NOMBRE DE LA OTRA SOCIEDAD]</strong>.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Autorizar la suscripción del convenio de fusión en los términos establecidos en el proyecto aprobado.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Facultar al Presidente y Secretario para realizar todos los trámites legales necesarios para consumar la fusión ante las autoridades competentes.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateDisolucionLiquidacionTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN <strong>EXTRAORDINARIA</strong> DE JUNTA DIRECTIVA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>DISOLUCIÓN Y LIQUIDACIÓN</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Acordar la disolución de la Sociedad conforme a las causales establecidas en el Pacto Social y la legislación vigente.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Nombrar como liquidador a <strong>[NOMBRE DEL LIQUIDADOR]</strong>, quien se encargará del proceso de liquidación de la Sociedad.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Autorizar al liquidador para realizar todas las operaciones necesarias para la liquidación ordenada de los activos y el pago de las obligaciones de la Sociedad.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateCambioDomicilioTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>CAMBIO DE DOMICILIO SOCIAL</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar el cambio del domicilio social de la Sociedad a la siguiente dirección: <strong>${data.fullAddress || '[NUEVA DIRECCIÓN COMPLETA]'}</strong>.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Autorizar al Presidente y Secretario para realizar todos los trámites necesarios ante el Registro Público para formalizar el cambio de domicilio.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateReformaEstatutosTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN <strong>EXTRAORDINARIA</strong> DE JUNTA DIRECTIVA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>REFORMA DE ESTATUTOS SOCIALES</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión <strong>EXTRAORDINARIA</strong> de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Aprobar la reforma integral de los estatutos sociales de la Sociedad, conforme al proyecto presentado por la administración.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Las modificaciones aprobadas entrarán en vigencia una vez sean debidamente inscritas en el Registro Público correspondiente.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Autorizar al Presidente y Secretario para realizar todos los trámites legales necesarios para la inscripción de la reforma estatutaria.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateAprobacionEstadosTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          Acta de la Sesión de la Junta Directiva de<br>
+          ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>APROBACIÓN DE ESTADOS FINANCIEROS</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          El día ${new Date(data.meetingDate).getDate()} de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} de ${new Date(data.meetingDate).getFullYear()} se celebró una sesión <strong>ORDINARIA</strong> de la Junta Directiva de ${companyName} (la "Sociedad"), en ${data.location || '[lugar]'}.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>Presentes:</strong><br>
+          ${data.directors.map(director => 
+            (director.name || '[NOMBRE DEL DIRECTOR]')
+          ).join('<br>')}
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          ${presidente}, Presidente de la Sociedad, actuó como Presidente de la sesión y ${secretario}, Secretario de la Sociedad, actuó como Secretario de la reunión.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          El Presidente presentó los estados financieros auditados correspondientes al período fiscal terminado, los cuales fueron revisados y analizados por los miembros de la Junta.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          A moción presentada y secundada, se resolvió lo siguiente:
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>"RESUÉLVASE;</strong> aprobar los estados financieros auditados de la Sociedad correspondientes al período fiscal terminado, los cuales reflejan fielmente la situación financiera de la empresa."
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>"RESUÉLVASE ADEMÁS;</strong> autorizar la presentación de dichos estados financieros ante las autoridades competentes y su distribución a los accionistas."
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          No habiendo más que discutir se clausuró la sesión.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateAutorizacionCreditosTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '[NOMBRE DE LA SOCIEDAD]';
+    const location = data.location || 'Panamá';
+    const presidente = data.presidenteReunion || '[PRESIDENTE]';
+    const secretario = data.secretarioReunion || '[SECRETARIO]';
+
+    return `
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+        <h3 style="font-size: 12pt; margin-bottom: 20px;">
+          <strong>AUTORIZACIÓN DE CRÉDITOS Y GARANTÍAS</strong>
+        </h3>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${new Date(data.meetingDate).getDate()} días del mes de ${new Date(data.meetingDate).toLocaleDateString('es-ES', { month: 'long' })} del año ${new Date(data.meetingDate).getFullYear()}, siendo las ${data.meetingTime}, se celebró una reunión de la Junta Directiva.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || 'Director'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Autorizar la obtención de líneas de crédito y financiamientos necesarios para el desarrollo de las operaciones de la Sociedad, hasta por el monto que determine la administración.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SEGUNDO:</strong> Facultar al Presidente y/o Tesorero para suscribir los documentos de crédito, garantías y avales que sean necesarios para respaldar las obligaciones financieras de la Sociedad.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>TERCERO:</strong> Autorizar el otorgamiento de garantías reales y personales sobre los activos de la Sociedad, cuando sea necesario para garantizar las obligaciones crediticias.
+        </p>
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, se clausura la sesión a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 50px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 100px; margin-top: 30px;">
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${presidente.toUpperCase()}</strong><br>
+                Presidente de la reunión
+              </div>
+            </div>
+            <div style="text-align: center;">
+              <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+                <strong>${secretario.toUpperCase()}</strong><br>
+                Secretario de la reunión
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const generateGeneralTemplate = (data: MinutesData) => {
+    const companyName = data.companyName || '<strong>[NOMBRE DE LA SOCIEDAD]</strong>';
+    const location = data.location || '<strong>[CIUDAD]</strong>';
+    const presidente = data.presidenteReunion || '<strong>[PRESIDENTE]</strong>';
+    const secretario = data.secretarioReunion || '<strong>[SECRETARIO]</strong>';
+
+    return `
+      ${data.includeLogo && data.logoUrl ? `
+      <div style="margin-bottom: 30px; text-align: left;">
+        <img src="${data.logoUrl}" style="max-width: 150px; max-height: 80px; display: block;" alt="Logo de la empresa" />
+      </div>
+      ` : ''}
+      
+      <div style="text-align: center; margin-bottom: 30px;">
+        <h2 style="font-size: 14pt; font-weight: bold; margin-bottom: 20px; word-wrap: break-word;">
+          ACTA DE REUNIÓN DE JUNTA DIRECTIVA DE LA<br>
+          SOCIEDAD ${companyName.toUpperCase()}
+        </h2>
+      </div>
+      
+      <div style="text-align: justify; line-height: 1.5; word-wrap: break-word;">
+        <p style="margin-bottom: 15px;">
+          En la ciudad de ${location}, a los ${formatDateField(data.meetingDate, 'day')} días del mes de ${formatDateField(data.meetingDate, 'month')} del año ${formatDateField(data.meetingDate, 'year')}, siendo las ${data.meetingTime || '<strong>[HORA]</strong>'}, se celebró una reunión de la Junta Directiva de la sociedad ${companyName.toUpperCase()}.
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESENTES:</strong>
+        </p>
+        <ul style="margin-bottom: 15px;">
+          ${data.directors.map(director => `
+          <li style="word-wrap: break-word;"><strong>${(director.name || '[NOMBRE DEL DIRECTOR]').toUpperCase()}</strong>, ${director.position || '[CARGO]'}.</li>
+          `).join('')}
+        </ul>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRESIDENTE DE LA REUNIÓN:</strong><br>
+          <strong>${presidente.toUpperCase()}</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SECRETARIO DE LA REUNIÓN:</strong><br>
+          <strong>${secretario.toUpperCase()}</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>SE RESOLVIÓ:</strong>
+        </p>
+        
+        <p style="margin-bottom: 15px;">
+          <strong>PRIMERO:</strong> Tratar los asuntos varios de la Sociedad conforme al orden del día establecido para la presente sesión.
+        </p>
+        
+        ${data.otrasResoluciones ? `
+        <p style="margin-bottom: 15px; word-wrap: break-word;">
+          <strong>SEGUNDO:</strong> ${data.otrasResoluciones}
+        </p>
+        ` : ''}
+        
+        <p style="margin-bottom: 30px;">
+          <strong>CIERRE:</strong><br>
+          No habiendo más asuntos que tratar, la reunión fue clausurada a las ${data.closingTime || '<strong>[HORA DE CIERRE]</strong>'}.
+        </p>
+        
+        <div style="margin-top: 80px;">
+          <p style="margin-bottom: 15px;">
+            <strong>FIRMAS:</strong>
+          </p>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-8 mt-12">
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${presidente.toUpperCase()}</strong><br>
+              Presidente de la reunión
+            </div>
+          </div>
+          <div class="text-center">
+            <div style="border-top: 1px solid black; margin-top: 40px; padding-top: 5px;">
+              <strong>${secretario.toUpperCase()}</strong><br>
+              Secretario de la reunión
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-primary text-white py-10">
+        <div className="container mx-auto px-4">
+          <h1 className="text-4xl font-bold playfair text-center">
+            {currentLanguage === 'es' ? 'A&B Generador de Actas de Junta Directiva' : 'A&B Board Meeting Minutes Generator'}
+          </h1>
+          <p className="text-center mt-3 text-lg times-new-roman">
+            {currentLanguage === 'es' 
+              ? 'Genere actas de junta directiva profesionales de manera rápida y fácil'
+              : 'Generate professional board meeting minutes quickly and easily'
+            }
+          </p>
+          
+          <div className="flex items-center justify-center gap-4 mt-6">
+            <span>Español</span>
+            <label className="language-toggle">
+              <input 
+                type="checkbox" 
+                checked={currentLanguage === 'en'}
+                onChange={(e) => setCurrentLanguage(e.target.checked ? 'en' : 'es')}
+              />
+              <span className="language-slider"></span>
+            </label>
+            <span>English</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="container mx-auto px-4 py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <div>
+            <h2 className="text-2xl font-bold mb-6 playfair">
+              {currentLanguage === 'es' ? 'Información del Documento' : 'Document Information'}
+            </h2>
+            
+            <div className="form-section">
+              <div className="flex items-center mb-4">
+                <label className="inline-flex items-center cursor-pointer">
+                  <input 
+                    type="checkbox" 
+                    checked={minutesData.includeLogo}
+                    onChange={(e) => setMinutesData({...minutesData, includeLogo: e.target.checked})}
+                    className="sr-only peer" 
+                  />
+                  <div className="relative w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/30 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                  <span className="ms-3 text-sm font-medium">
+                    {currentLanguage === 'es' ? 'Incluir Logo' : 'Include Logo'}
+                  </span>
+                </label>
+              </div>
+              {minutesData.includeLogo && (
+                <div className="mt-4">
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Subir Logo:' : 'Upload Logo:'}
+                  </label>
+                  <input 
+                    type="file" 
+                    accept="image/*" 
+                    onChange={handleLogoUpload}
+                    className="w-full"
+                  />
+                  {minutesData.logoUrl && (
+                    <div className="mt-2">
+                      <img 
+                        src={minutesData.logoUrl} 
+                        className="h-20 object-contain" 
+                        alt="Logo Preview"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="form-section">
+              <h3 className="text-xl section-title mb-4">
+                {currentLanguage === 'es' ? 'Información de la Sociedad' : 'Company Information'}
+              </h3>
+              <div className="grid grid-cols-1 gap-4">
+                <div>
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Nombre de la Sociedad:' : 'Company Name:'}
+                  </label>
+                  <input 
+                    type="text" 
+                    value={minutesData.companyName}
+                    onChange={(e) => setMinutesData({...minutesData, companyName: e.target.value})}
+                    placeholder={currentLanguage === 'es' ? 'ej. EMPRESA EJEMPLO S.A.' : 'e.g. EXAMPLE COMPANY INC.'}
+                    className="w-full p-2 border rounded" 
+                  />
+                </div>
+                <div>
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Lugar de la Reunión:' : 'Meeting Location:'}
+                  </label>
+                  <input 
+                    type="text" 
+                    value={minutesData.location}
+                    onChange={(e) => setMinutesData({...minutesData, location: e.target.value})}
+                    placeholder={currentLanguage === 'es' ? 'ej. Ciudad de Panamá' : 'e.g. Panama City'}
+                    className="w-full p-2 border rounded" 
+                  />
+                </div>
+                <div>
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Dirección Completa:' : 'Full Address:'}
+                  </label>
+                  <input 
+                    type="text" 
+                    value={minutesData.fullAddress}
+                    onChange={(e) => setMinutesData({...minutesData, fullAddress: e.target.value})}
+                    placeholder={currentLanguage === 'es' ? 'ej. Calle 50, Edificio ABC' : 'e.g. 50th Street, ABC Building'}
+                    className="w-full p-2 border rounded" 
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Fecha:' : 'Date:'}
+                    </label>
+                    <input 
+                      type="date" 
+                      value={minutesData.meetingDate}
+                      onChange={(e) => setMinutesData({...minutesData, meetingDate: e.target.value})}
+                      className="w-full p-2 border rounded" 
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Hora de Inicio:' : 'Start Time:'}
+                    </label>
+                    <input 
+                      type="time" 
+                      value={minutesData.meetingTime}
+                      onChange={(e) => setMinutesData({...minutesData, meetingTime: e.target.value})}
+                      className="w-full p-2 border rounded" 
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Hora de Cierre:' : 'Closing Time:'}
+                    </label>
+                    <input 
+                      type="time" 
+                      value={minutesData.closingTime}
+                      onChange={(e) => setMinutesData({...minutesData, closingTime: e.target.value})}
+                      className="w-full p-2 border rounded" 
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="form-section">
+              <h3 className="text-xl section-title mb-4">
+                {currentLanguage === 'es' ? 'Tipo de Acta' : 'Meeting Type'}
+              </h3>
+              <select 
+                value={minutesData.meetingType}
+                onChange={(e) => setMinutesData({...minutesData, meetingType: e.target.value})}
+                className="w-full p-2 border rounded"
+              >
+                <option value="">
+                  {currentLanguage === 'es' ? 'Seleccionar tipo de acta...' : 'Select meeting type...'}
+                </option>
+                <option value="emision-acciones">
+                  {currentLanguage === 'es' ? 'Emisión de Acciones' : 'Share Issuance'}
+                </option>
+                <option value="cambio-junta">
+                  {currentLanguage === 'es' ? 'Cambio de Junta Directiva' : 'Board Changes'}
+                </option>
+                <option value="compra-venta-acciones">
+                  {currentLanguage === 'es' ? 'Compra-Venta de Acciones' : 'Share Purchase-Sale'}
+                </option>
+                <option value="remocion-directores">
+                  {currentLanguage === 'es' ? 'Remoción de Directores' : 'Director Removal'}
+                </option>
+                <option value="nombramiento-directores">
+                  {currentLanguage === 'es' ? 'Nombramiento de Directores' : 'Director Appointment'}
+                </option>
+                <option value="modificacion-pacto">
+                  {currentLanguage === 'es' ? 'Modificación de Pacto Social' : 'Articles Amendment'}
+                </option>
+                <option value="distribucion-dividendos">
+                  {currentLanguage === 'es' ? 'Distribución de Dividendos' : 'Dividend Distribution'}
+                </option>
+                <option value="aumento-capital">
+                  {currentLanguage === 'es' ? 'Aumento de Capital' : 'Capital Increase'}
+                </option>
+                <option value="reduccion-capital">
+                  {currentLanguage === 'es' ? 'Reducción de Capital' : 'Capital Reduction'}
+                </option>
+                <option value="fusion-sociedades">
+                  {currentLanguage === 'es' ? 'Fusión de Sociedades' : 'Company Merger'}
+                </option>
+                <option value="disolucion-liquidacion">
+                  {currentLanguage === 'es' ? 'Disolución y Liquidación' : 'Dissolution & Liquidation'}
+                </option>
+                <option value="cambio-domicilio">
+                  {currentLanguage === 'es' ? 'Cambio de Domicilio' : 'Address Change'}
+                </option>
+                <option value="reforma-estatutos">
+                  {currentLanguage === 'es' ? 'Reforma de Estatutos' : 'Bylaws Reform'}
+                </option>
+                <option value="aprobacion-estados-financieros">
+                  {currentLanguage === 'es' ? 'Aprobación de Estados Financieros' : 'Financial Statements Approval'}
+                </option>
+                <option value="autorizacion-creditos">
+                  {currentLanguage === 'es' ? 'Autorización de Créditos' : 'Credit Authorization'}
+                </option>
+                <option value="otros">
+                  {currentLanguage === 'es' ? 'Otros Asuntos' : 'Other Matters'}
+                </option>
+              </select>
+            </div>
+
+            <div className="form-section">
+              <h3 className="text-xl section-title mb-4">
+                {currentLanguage === 'es' ? 'Directores Presentes' : 'Directors Present'}
+              </h3>
+              {minutesData.directors.map((director, index) => (
+                <div key={director.id} className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+                  <input
+                    type="text"
+                    placeholder={currentLanguage === 'es' ? 'Nombre completo' : 'Full name'}
+                    value={director.name}
+                    onChange={(e) => {
+                      const newDirectors = [...minutesData.directors];
+                      newDirectors[index].name = e.target.value;
+                      setMinutesData({...minutesData, directors: newDirectors});
+                    }}
+                    className="w-full p-2 border rounded"
+                  />
+                  <input
+                    type="text"
+                    placeholder={currentLanguage === 'es' ? 'Cargo' : 'Position'}
+                    value={director.position}
+                    onChange={(e) => {
+                      const newDirectors = [...minutesData.directors];
+                      newDirectors[index].position = e.target.value;
+                      setMinutesData({...minutesData, directors: newDirectors});
+                    }}
+                    className="w-full p-2 border rounded"
+                  />
+                  <select
+                    value={director.gender}
+                    onChange={(e) => {
+                      const newDirectors = [...minutesData.directors];
+                      newDirectors[index].gender = e.target.value as 'male' | 'female';
+                      setMinutesData({...minutesData, directors: newDirectors});
+                    }}
+                    className="w-full p-2 border rounded"
+                  >
+                    <option value="male">Sr.</option>
+                    <option value="female">Sra.</option>
+                  </select>
+                  {minutesData.directors.length > 1 && (
+                    <button
+                      onClick={() => {
+                        const newDirectors = minutesData.directors.filter((_, i) => i !== index);
+                        setMinutesData({...minutesData, directors: newDirectors});
+                      }}
+                      className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600"
+                    >
+                      {currentLanguage === 'es' ? 'Eliminar' : 'Remove'}
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button
+                onClick={() => {
+                  const newDirector = { id: Date.now().toString(), name: '', position: '', gender: 'male' as const };
+                  setMinutesData({...minutesData, directors: [...minutesData.directors, newDirector]});
+                }}
+                className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90"
+              >
+                {currentLanguage === 'es' ? 'Agregar Director' : 'Add Director'}
+              </button>
+            </div>
+
+            <div className="form-section">
+              <h3 className="text-xl section-title mb-4">
+                {currentLanguage === 'es' ? 'Oficiales de la Reunión' : 'Meeting Officials'}
+              </h3>
+              <div className="grid grid-cols-1 gap-4">
+                <div>
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Presidente de la Reunión:' : 'Meeting President:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={minutesData.presidenteReunion}
+                    onChange={(e) => setMinutesData({...minutesData, presidenteReunion: e.target.value})}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-2">
+                    {currentLanguage === 'es' ? 'Secretario de la Reunión:' : 'Meeting Secretary:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={minutesData.secretarioReunion}
+                    onChange={(e) => setMinutesData({...minutesData, secretarioReunion: e.target.value})}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {minutesData.meetingType === 'emision-acciones' && (
+              <div className="form-section">
+                <h3 className="text-xl section-title mb-4">
+                  {currentLanguage === 'es' ? 'Detalles de Emisión' : 'Issuance Details'}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Número de Acciones:' : 'Number of Shares:'}
+                    </label>
+                    <input
+                      type="number"
+                      value={minutesData.numAcciones}
+                      onChange={(e) => setMinutesData({...minutesData, numAcciones: parseInt(e.target.value) || 0})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Precio por Acción:' : 'Price per Share:'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={minutesData.precioAccion}
+                      onChange={(e) => setMinutesData({...minutesData, precioAccion: parseFloat(e.target.value) || 0})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                </div>
+                
+                <h4 className="text-lg font-bold mb-2">
+                  {currentLanguage === 'es' ? 'Beneficiarios' : 'Beneficiaries'}
+                </h4>
+                {minutesData.beneficiaries.map((beneficiary, index) => (
+                  <div key={beneficiary.id} className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                    <input
+                      type="text"
+                      placeholder={currentLanguage === 'es' ? 'Nombre completo' : 'Full name'}
+                      value={beneficiary.name}
+                      onChange={(e) => {
+                        const newBeneficiaries = [...minutesData.beneficiaries];
+                        newBeneficiaries[index].name = e.target.value;
+                        setMinutesData({...minutesData, beneficiaries: newBeneficiaries});
+                      }}
+                      className="w-full p-2 border rounded"
+                    />
+                    <input
+                      type="number"
+                      placeholder={currentLanguage === 'es' ? 'Número de acciones' : 'Number of shares'}
+                      value={beneficiary.shares}
+                      onChange={(e) => {
+                        const newBeneficiaries = [...minutesData.beneficiaries];
+                        newBeneficiaries[index].shares = parseInt(e.target.value) || 0;
+                        setMinutesData({...minutesData, beneficiaries: newBeneficiaries});
+                      }}
+                      className="w-full p-2 border rounded"
+                    />
+                    {minutesData.beneficiaries.length > 1 && (
+                      <button
+                        onClick={() => {
+                          const newBeneficiaries = minutesData.beneficiaries.filter((_, i) => i !== index);
+                          setMinutesData({...minutesData, beneficiaries: newBeneficiaries});
+                        }}
+                        className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600"
+                      >
+                        {currentLanguage === 'es' ? 'Eliminar' : 'Remove'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <button
+                  onClick={() => {
+                    const newBeneficiary = { id: Date.now().toString(), name: '', shares: 0 };
+                    setMinutesData({...minutesData, beneficiaries: [...minutesData.beneficiaries, newBeneficiary]});
+                  }}
+                  className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90"
+                >
+                  {currentLanguage === 'es' ? 'Agregar Beneficiario' : 'Add Beneficiary'}
+                </button>
+              </div>
+            )}
+
+            {minutesData.meetingType === 'cambio-junta' && (
+              <div className="form-section">
+                <h3 className="text-xl section-title mb-4">
+                  {currentLanguage === 'es' ? 'Detalles del Cambio' : 'Change Details'}
+                </h3>
+                <div className="grid grid-cols-1 gap-4">
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Director a Remover:' : 'Director to Remove:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={minutesData.directorRemover}
+                      onChange={(e) => setMinutesData({...minutesData, directorRemover: e.target.value})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Cargo a Remover:' : 'Position to Remove:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={minutesData.cargoRemover}
+                      onChange={(e) => setMinutesData({...minutesData, cargoRemover: e.target.value})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Nuevo Director:' : 'New Director:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={minutesData.nuevoDirector}
+                      onChange={(e) => setMinutesData({...minutesData, nuevoDirector: e.target.value})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Nuevo Cargo:' : 'New Position:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={minutesData.cargoNuevo}
+                      onChange={(e) => setMinutesData({...minutesData, cargoNuevo: e.target.value})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-2">
+                      {currentLanguage === 'es' ? 'Fecha de la Renuncia:' : 'Resignation Date:'}
+                    </label>
+                    <input
+                      type="date"
+                      value={minutesData.fechaRenuncia}
+                      onChange={(e) => setMinutesData({...minutesData, fechaRenuncia: e.target.value})}
+                      className="w-full p-2 border rounded"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="form-section">
+              <h3 className="text-xl section-title mb-4">
+                {currentLanguage === 'es' ? 'Otras Resoluciones' : 'Other Resolutions'}
+              </h3>
+              <textarea
+                value={minutesData.otrasResoluciones}
+                onChange={(e) => setMinutesData({...minutesData, otrasResoluciones: e.target.value})}
+                placeholder={currentLanguage === 'es' ? 'Escriba aquí cualquier otra resolución o asunto tratado en la reunión...' : 'Enter any other resolutions or matters discussed in the meeting...'}
+                className="w-full p-2 border rounded h-24"
+              />
+            </div>
+
+            <button 
+              id="generateBtn"
+              onClick={generateDocument}
+              className="bg-primary text-white py-3 px-6 rounded-lg font-bold text-lg w-full hover:bg-primary/90 transition duration-300"
+            >
+              {currentLanguage === 'es' ? 'Generar Documento' : 'Generate Document'}
+            </button>
+          </div>
+          
+          <div>
+            <div className="sticky top-4">
+              <h2 className="text-2xl font-bold mb-6 playfair">
+                {currentLanguage === 'es' ? 'Vista Previa del Documento' : 'Document Preview'}
+              </h2>
+              
+              {showDocument && (
+                <div className="edit-toolbar no-print">
+                  <button className="toolbar-button" title="Bold"><i className="fas fa-bold"></i></button>
+                  <button className="toolbar-button" title="Italic"><i className="fas fa-italic"></i></button>
+                  <button className="toolbar-button" title="Underline"><i className="fas fa-underline"></i></button>
+                  <select className="toolbar-button">
+                    <option value="'Times New Roman', Times, serif">Times New Roman</option>
+                    <option value="Arial, sans-serif">Arial</option>
+                    <option value="'Courier New', Courier, monospace">Courier New</option>
+                    <option value="Georgia, serif">Georgia</option>
+                  </select>
+                  <select className="toolbar-button">
+                    <option value="10pt">10pt</option>
+                    <option value="11pt">11pt</option>
+                    <option value="12pt">12pt</option>
+                    <option value="14pt">14pt</option>
+                    <option value="16pt">16pt</option>
+                  </select>
+                  <select className="toolbar-button">
+                    <option value="1">Single</option>
+                    <option value="1.15">1.15</option>
+                    <option value="1.5">1.5</option>
+                    <option value="2">Double</option>
+                  </select>
+                  <button className="toolbar-button" title="Align Left"><i className="fas fa-align-left"></i></button>
+                  <button className="toolbar-button" title="Align Center"><i className="fas fa-align-center"></i></button>
+                  <button className="toolbar-button" title="Align Right"><i className="fas fa-align-right"></i></button>
+                  <button className="toolbar-button" title="Justify"><i className="fas fa-align-justify"></i></button>
+                </div>
+              )}
+
+              <div className="relative">
+                <div id="preview" className="preview">
+                  <div id="previewPlaceholder" className={`preview-placeholder ${showDocument ? 'hidden' : ''}`}>
+                    <i className="fas fa-file-alt text-5xl mb-4 text-primary"></i>
+                    <h3 className="text-xl font-bold mb-2">
+                      {currentLanguage === 'es' ? 'Vista Previa no Disponible' : 'Preview Not Available'}
+                    </h3>
+                    <p>
+                      {currentLanguage === 'es' 
+                        ? 'Haga clic en "Generar Documento" para ver la vista previa del acta.'
+                        : 'Click "Generate Document" to view the preview of the minutes.'
+                      }
+                    </p>
+                  </div>
+                  <img 
+                    id="previewLogo" 
+                    src={minutesData.logoUrl} 
+                    className={`preview-logo ${!showDocument || !minutesData.includeLogo || !minutesData.logoUrl ? 'hidden' : ''}`}
+                    alt="Logo" 
+                  />
+                  <div 
+                    id="previewContent" 
+                    contentEditable="true"
+                    className={`preview-content ${!showDocument ? 'hidden' : ''}`}
+                  ></div>
+                </div>
+                
+                <div className="floating-buttons no-print">
+                  <button className="floating-button bg-red-600 text-white" onClick={downloadPDF} title="Download as PDF">
+                    <i className="fas fa-file-pdf"></i>
+                  </button>
+                  <button className="floating-button bg-blue-900 text-white" onClick={downloadWord} title="Download as Word">
+                    <i className="fas fa-file-word"></i>
+                  </button>
+                  <button className="floating-button bg-blue-400 text-white" onClick={openGoogleDocs} title="Open in Google Docs">
+                    <i className="fas fa-file-alt"></i>
+                  </button>
+                  <button className="floating-button bg-gray-500 text-white" onClick={printDocument} title="Print">
+                    <i className="fas fa-print"></i>
+                  </button>
+                  <button className="floating-button bg-green-500 text-white" onClick={copyContent} title="Copy to Clipboard">
+                    <i className="fas fa-copy"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer className="bg-gray-800 text-white py-8 mt-12">
+        <div className="container mx-auto px-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div>
+              <h3 className="text-xl font-bold mb-4">
+                {currentLanguage === 'es' 
+                  ? 'Generador de Actas de Junta Directiva A&B' 
+                  : 'A&B Board Meeting Minutes Generator'
+                }
+              </h3>
+              <p>
+                {currentLanguage === 'es'
+                  ? 'Cree documentos profesionales de actas de junta directiva de manera rápida y sencilla.'
+                  : 'Create professional board meeting minutes documents quickly and easily.'
+                }
+              </p>
+            </div>
+            <div>
+              <h4 className="text-lg font-bold mb-4">
+                {currentLanguage === 'es' ? 'Características' : 'Features'}
+              </h4>
+              <ul>
+                <li>{currentLanguage === 'es' ? 'Múltiples tipos de actas' : 'Multiple meeting types'}</li>
+                <li>{currentLanguage === 'es' ? 'Descarga en PDF y Word' : 'PDF and Word download'}</li>
+                <li>{currentLanguage === 'es' ? 'Edición en tiempo real' : 'Real-time editing'}</li>
+                <li>{currentLanguage === 'es' ? 'Interfaz fácil de usar' : 'Easy-to-use interface'}</li>
+              </ul>
+            </div>
+            <div>
+              <h4 className="text-lg font-bold mb-4">
+                {currentLanguage === 'es' ? 'Contacto' : 'Contact'}
+              </h4>
+              <p>
+                {currentLanguage === 'es'
+                  ? '© 2024 Generador de Actas de Junta Directiva A&B. Todos los derechos reservados.'
+                  : '© 2024 A&B Board Meeting Minutes Generator. All rights reserved.'
+                }
+              </p>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+  </script>
+  <script type="text/babel">
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(BoardMinutesGenerator));
+  </script>
+</body>
+</html>
